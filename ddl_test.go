@@ -493,3 +493,21 @@ func TestSync_DDLOnlyConn_SkipsSafeDrop(t *testing.T) {
 		t.Fatalf("expected only OpCreateTable statement, got %v", ddlComp.Stmts)
 	}
 }
+
+func TestSync_ListingColumnsFails_StopsWithTheError(t *testing.T) {
+	errList := errors.New("listing failed")
+	conn := &mockConn{Executor: &mock.Executor{}, Compiler: &mock.Compiler{}, colsErr: errList}
+	ddlComp := &mockDDLCompiler{}
+	first := &mock.Model{Table: "first_table", Sch: []model.Field{{Name: "id", Type: model.Text()}}}
+	second := &mock.Model{Table: "second_table", Sch: []model.Field{{Name: "id", Type: model.Text()}}}
+
+	err := ddl.New(conn, ddlComp).Sync(first, second)
+	if !errors.Is(err, errList) {
+		t.Fatalf("got %v, want the listing error", err)
+	}
+	for _, s := range ddlComp.Stmts {
+		if s.Table != first.Table {
+			t.Fatalf("touched %s after the failure on %s", s.Table, first.Table)
+		}
+	}
+}

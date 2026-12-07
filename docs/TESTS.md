@@ -6,6 +6,7 @@
 | Without listing columns, every field is added (failures only logged) | [TestSync_NoIntrospector](../ddl_test.go) |
 | A table that already matches gets only CREATE TABLE IF NOT EXISTS | [TestSync_WithIntrospector_NoChanges](../ddl_test.go) |
 | A field the table lacks is added | [TestSync_WithIntrospector_AddColumn](../ddl_test.go) |
+| Listing a table's columns fails → that error comes back and no later table is touched | [TestSync_ListingColumnsFails_StopsWithTheError](../ddl_test.go) |
 | A field declared with its old name is renamed, not added | [TestSync_WithIntrospector_Rename](../ddl_test.go) |
 | A column the model lost that holds data is kept | [TestSync_WithIntrospector_SafeDrop_WithData](../ddl_test.go) |
 | A column the model lost that is empty is dropped | [TestSync_WithIntrospector_SafeDrop_NoData](../ddl_test.go) |
