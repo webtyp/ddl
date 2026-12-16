@@ -190,6 +190,35 @@ func Run(t *testing.T, f Factory) {
 			}
 		}
 	})
+
+	t.Run("sync_creates_declared_indexes", func(t *testing.T) {
+		schema, conn, _ := f.New(t)
+		m := &indexedWidget{}
+		if err := schema.Sync(m); err != nil {
+			t.Fatalf("Sync failed: %v", err)
+		}
+		inspector, ok := conn.(ddl.SchemaInspector)
+		if !ok {
+			return
+		}
+		got, err := inspector.Indexes(m.ModelName())
+		if err != nil {
+			t.Fatalf("Indexes failed: %v", err)
+		}
+		for _, ix := range m.Indexes() {
+			want := model.IndexName(m.ModelName(), ix)
+			found := false
+			for _, name := range got {
+				if name == want {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("expected index %q in %v", want, got)
+			}
+		}
+	})
 }
 
 // insertWidget writes one Widget row through the DML half of conn.
@@ -214,6 +243,27 @@ func insertWidget(t *testing.T, conn storage.Conn, id, note string) {
 type searchKind struct{ model.Kind }
 
 func (searchKind) SearchableText() {}
+
+type indexedWidget struct{ ID, TenantID, Code string }
+
+func (w *indexedWidget) ModelName() string { return "indexed_widget" }
+func (w *indexedWidget) Schema() []model.Field {
+	return []model.Field{
+		{Name: "id", Type: model.Text(), DB: &model.FieldDB{PK: true}},
+		{Name: "tenant_id", Type: model.Text()},
+		{Name: "code", Type: model.Text()},
+	}
+}
+func (w *indexedWidget) Indexes() []model.Index {
+	return []model.Index{
+		{Fields: []string{"tenant_id", "code"}},
+		{Fields: []string{"code"}, Unique: true},
+	}
+}
+func (w *indexedWidget) Pointers() []any                { return []any{&w.ID, &w.TenantID, &w.Code} }
+func (w *indexedWidget) IsNil() bool                    { return w == nil }
+func (w *indexedWidget) EncodeFields(model.FieldWriter) {}
+func (w *indexedWidget) DecodeFields(model.FieldReader) {}
 
 // searchPerson is a table with two fields in text_search.
 type searchPerson struct{ ID, Name, Phone string }

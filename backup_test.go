@@ -15,6 +15,7 @@ func (s *memSnapshot) Tables() ([]string, error) { return []string{"staff"}, nil
 func (s *memSnapshot) Columns(string) ([]ddl.ColumnInfo, error) {
 	return []ddl.ColumnInfo{{Name: "id", PK: true}}, nil
 }
+func (*memSnapshot) Indexes(string) ([]string, error)     { return nil, nil }
 func (s *memSnapshot) ReadTable(string) (storage.Rows, error) { return nil, nil }
 func (s *memSnapshot) Notices() []error                       { return nil }
 func (s *memSnapshot) Close() error                           { s.closed = true; return nil }

@@ -77,6 +77,11 @@ func main() {
 `Capture` is also what `webtyp.com/erd` draws as the app's database
 diagram ([capture.go](capture.go)); limits and fields of a leftover: [leftovers.go](leftovers.go).
 
+> **Indexes:** `Sync` creates any index declared on a `model.Indexed` model (`CREATE [UNIQUE] INDEX IF NOT EXISTS`).
+> Indexes are additive like columns: an index removed from the model is not dropped. Creating an index inside `Sync`
+> locks writes on that table while it builds (under a second for ~46k rows on `client`); `CONCURRENTLY` cannot run
+> inside `Sync`'s transaction.
+
 **3. Act on one column, only by a person's decision:**
 
 ```go

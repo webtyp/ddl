@@ -127,7 +127,7 @@ func (d *DB) syncModel(m model.Model) error {
 				d.logw("sync:", tableName, "add column", field.Name, "skipped:", err)
 			}
 		}
-		return d.syncTextSearch(m)
+		return d.syncIndexesAndTextSearch(m)
 	}
 
 	// 3. Retrieve existing columns
@@ -172,7 +172,7 @@ func (d *DB) syncModel(m model.Model) error {
 		if len(existingCols) > 0 {
 			d.logw("sync:", tableName, "safe drop skipped: connection cannot probe for data")
 		}
-		return d.syncTextSearch(m)
+		return d.syncIndexesAndTextSearch(m)
 	}
 
 	for _, col := range existingCols {
@@ -211,7 +211,29 @@ func (d *DB) syncModel(m model.Model) error {
 			return wrapSyncErr(fmt.Errf("%s: drop column %s: %v", tableName, col, err))
 		}
 	}
+	return d.syncIndexesAndTextSearch(m)
+}
+
+func (d *DB) syncIndexesAndTextSearch(m model.Model) error {
+	if err := d.syncIndexes(m); err != nil {
+		return err
+	}
 	return d.syncTextSearch(m)
+}
+
+func (d *DB) syncIndexes(m model.Model) error {
+	indexed, ok := m.(model.Indexed)
+	if !ok {
+		return nil
+	}
+	tableName := m.ModelName()
+	for _, ix := range indexed.Indexes() {
+		ix := ix
+		if err := d.execDDL(Stmt{Op: OpCreateIndex, Table: tableName, Index: &ix}, m); err != nil {
+			return wrapSyncErr(fmt.Errf("%s: create index %s: %v", tableName, model.IndexName(tableName, ix), err))
+		}
+	}
+	return nil
 }
 
 func (d *DB) execDDL(s Stmt, m model.Model) error {

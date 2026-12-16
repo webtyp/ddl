@@ -10,6 +10,7 @@ type TableIntrospector interface {
 type SchemaInspector interface {
 	Tables() ([]string, error)
 	Columns(table string) ([]ColumnInfo, error)
+	Indexes(table string) ([]string, error)
 }
 
 // ColumnInfo describes a single column returned by SchemaInspector.

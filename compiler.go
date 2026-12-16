@@ -17,6 +17,7 @@ const (
 	// OpCopyColumn copies OldName into ColumnName on every row where ColumnName is NULL and OldName is not:
 	// UPDATE <Table> SET <ColumnName> = <OldName> WHERE <ColumnName> IS NULL AND <OldName> IS NOT NULL.
 	OpCopyColumn
+	OpCreateIndex
 )
 
 // Stmt is one DDL statement to run through a storage.Conn.
@@ -32,6 +33,7 @@ type Stmt struct {
 	// DropColumn a *model.Field would force callers to fabricate a fake Field just to carry a
 	// string, which is worse than a second field that's simply unused by the other Ops.
 	ColumnName string
+	Index      *model.Index // for OpCreateIndex
 }
 
 // Compiler is implemented by dialect adapters (sqlt, postgres). It renders a DDL Stmt to
