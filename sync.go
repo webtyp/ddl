@@ -49,8 +49,16 @@ func (d *DB) Sync(models ...model.Model) error {
 	// https://github.com/webtyp/orm/blob/main/docs/PLAN.md §4.3. ddl doesn't import orm,
 	// so this is a small independent copy of the same idea, not a shared type.
 	var conn storage.Conn = boundConn{TxBoundExecutor: bound, Compiler: dmlCompiler}
-	intro, hasIntro := d.conn.(TableIntrospector)
-	inspect, hasInspect := d.conn.(SchemaInspector)
+	// The columns are read through the transaction, so a column this Sync just created or renamed is seen.
+	// A connection whose transaction cannot list them must route its own queries into it.
+	intro, hasIntro := bound.(TableIntrospector)
+	if !hasIntro {
+		intro, hasIntro = d.conn.(TableIntrospector)
+	}
+	inspect, hasInspect := bound.(SchemaInspector)
+	if !hasInspect {
+		inspect, hasInspect = d.conn.(SchemaInspector)
+	}
 	if hasIntro && hasInspect {
 		conn = boundConnWithBoth{
 			boundConn:         boundConn{TxBoundExecutor: bound, Compiler: dmlCompiler},
@@ -162,7 +170,12 @@ func (d *DB) syncModel(m model.Model) error {
 		}
 	}
 
-	// 6. Reconcile Safe Drops — needs the DML half (Compile + Query) to ask
+	// 6. Release NOT NULL from the columns the model no longer requires
+	if err := d.syncNotNull(tableName, schema, m); err != nil {
+		return err
+	}
+
+	// 7. Reconcile Safe Drops — needs the DML half (Compile + Query) to ask
 	// whether a column about to be dropped still holds data. A connection
 	// without it (a DDL-only migration transport) skips the drop rather than
 	// dropping blind: losing a populated column is unrecoverable, and no
@@ -212,6 +225,40 @@ func (d *DB) syncModel(m model.Model) error {
 		}
 	}
 	return d.syncIndexesAndTextSearch(m)
+}
+
+// syncNotNull drops NOT NULL from every column the model does not require: a field that became optional, and a
+// column the model lost but that is kept because it holds data. Left in place, it rejects every insert without it.
+// A connection that cannot describe its columns (SchemaInspector) is left as it is.
+func (d *DB) syncNotNull(tableName string, schema []model.Field, m model.Model) error {
+	inspector, ok := d.conn.(SchemaInspector)
+	if !ok {
+		return nil
+	}
+	cols, err := inspector.Columns(tableName)
+	if err != nil {
+		return wrapSyncErr(err)
+	}
+	for _, col := range cols {
+		if !col.NotNull || col.PK || requiresValue(schema, col.Name) {
+			continue
+		}
+		if err := d.execDDL(Stmt{Op: OpDropNotNull, Table: tableName, ColumnName: col.Name}, m); err != nil {
+			return wrapSyncErr(fmt.Errf("%s: make column %s optional: %v", tableName, col.Name, err))
+		}
+	}
+	return nil
+}
+
+// requiresValue reports whether the model needs a value in col. A primary key and an auto-increment column are
+// NOT NULL by what they are, whether or not the field says NotNull.
+func requiresValue(schema []model.Field, col string) bool {
+	for _, f := range schema {
+		if f.Name == col {
+			return f.NotNull || f.IsPK() || f.IsAutoInc()
+		}
+	}
+	return false
 }
 
 func (d *DB) syncIndexesAndTextSearch(m model.Model) error {

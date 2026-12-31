@@ -155,6 +155,9 @@ func Run(t *testing.T, f Factory) {
 	t.Run("text_search_is_built_and_found", func(t *testing.T) {
 		schema, conn, _ := f.New(t)
 		p := &searchPerson{}
+		if err := schema.DropTable(p); err != nil {
+			t.Fatalf("DropTable failed: %v", err)
+		}
 		if err := schema.Sync(p); err != nil {
 			t.Fatalf("Sync failed: %v", err)
 		}
@@ -194,6 +197,9 @@ func Run(t *testing.T, f Factory) {
 	t.Run("sync_creates_declared_indexes", func(t *testing.T) {
 		schema, conn, _ := f.New(t)
 		m := &indexedWidget{}
+		if err := schema.DropTable(m); err != nil {
+			t.Fatalf("DropTable failed: %v", err)
+		}
 		if err := schema.Sync(m); err != nil {
 			t.Fatalf("Sync failed: %v", err)
 		}
@@ -219,6 +225,83 @@ func Run(t *testing.T, f Factory) {
 			}
 		}
 	})
+
+	t.Run("sync_drops_not_null_when_a_field_stops_being_required", func(t *testing.T) {
+		schema, conn, _ := f.New(t)
+		before := &contact{required: true}
+		if err := schema.DropTable(before); err != nil {
+			t.Fatalf("DropTable failed: %v", err)
+		}
+		if err := schema.Sync(before); err != nil {
+			t.Fatalf("Sync failed: %v", err)
+		}
+		// email is optional now, phone is renamed to mobile and optional, and legacy left the model but holds data.
+		insertContact(t, conn, []string{"id", "email", "phone", "legacy", "name"}, []any{"1", "a@b.c", "1", "x", "Ada"})
+		if err := schema.Sync(&contact{}); err != nil {
+			t.Fatalf("Sync with optional fields failed: %v", err)
+		}
+		insertContact(t, conn, []string{"id", "name"}, []any{"2", "Grace"})
+	})
+
+	t.Run("sync_keeps_not_null_on_a_required_field", func(t *testing.T) {
+		schema, conn, _ := f.New(t)
+		m := &contact{required: true}
+		if err := schema.DropTable(m); err != nil {
+			t.Fatalf("DropTable failed: %v", err)
+		}
+		for range 2 {
+			if err := schema.Sync(m); err != nil {
+				t.Fatalf("Sync failed: %v", err)
+			}
+		}
+		plan, err := conn.Compile(storage.Query{Action: storage.ActionCreate, Table: m.ModelName(), Columns: []string{"id", "name"}, Values: []any{"1", "Ada"}}, m)
+		if err != nil {
+			t.Fatalf("compile insert: %v", err)
+		}
+		if _, err := conn.Exec(plan.Query, plan.Args...); err == nil {
+			t.Fatal("insert without the required fields was accepted")
+		}
+	})
+}
+
+// contact is one table in two versions of an app: the first requires email, phone and legacy; the second keeps
+// only name required, renames phone to mobile and no longer declares legacy.
+type contact struct{ required bool }
+
+func (c *contact) ModelName() string { return "conformance_contact" }
+func (c *contact) Schema() []model.Field {
+	fields := []model.Field{
+		{Name: "id", Type: model.Text(), DB: &model.FieldDB{PK: true}},
+		{Name: "name", Type: model.Text(), NotNull: true},
+		{Name: "email", Type: model.Text(), NotNull: c.required},
+	}
+	if c.required {
+		return append(fields,
+			model.Field{Name: "phone", Type: model.Text(), NotNull: true},
+			model.Field{Name: "legacy", Type: model.Text(), NotNull: true})
+	}
+	return append(fields, model.Field{Name: "mobile", Type: model.Text()})
+}
+func (c *contact) OldNames() map[string]string {
+	if c.required {
+		return nil
+	}
+	return map[string]string{"mobile": "phone"}
+}
+func (c *contact) Pointers() []any                { return nil }
+func (c *contact) IsNil() bool                    { return c == nil }
+func (c *contact) EncodeFields(model.FieldWriter) {}
+func (c *contact) DecodeFields(model.FieldReader) {}
+
+func insertContact(t *testing.T, conn storage.Conn, columns []string, values []any) {
+	t.Helper()
+	plan, err := conn.Compile(storage.Query{Action: storage.ActionCreate, Table: "conformance_contact", Columns: columns, Values: values}, &contact{})
+	if err != nil {
+		t.Fatalf("compile insert: %v", err)
+	}
+	if _, err := conn.Exec(plan.Query, plan.Args...); err != nil {
+		t.Fatalf("insert %v: %v", columns, err)
+	}
 }
 
 // insertWidget writes one Widget row through the DML half of conn.

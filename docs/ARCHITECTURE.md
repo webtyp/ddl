@@ -29,7 +29,7 @@ ORM to get it.
   `OpRenameColumn`, `OpDropColumn`, `OpCopyColumn`), distinct from `storage`'s DML `Action`.
 - **`ddl.Stmt`** — one DDL statement to compile: `Op`, `Table`, `Database`, `Column *model.Field` (full
   field metadata for `AddColumn`/`RenameColumn`, which need type info), `OldName` (for `RenameColumn`, and the
-  source of `CopyColumn`), and `ColumnName string` (bare name, for `OpDropColumn` and the destination of `OpCopyColumn` — dropping needs no type, so it doesn't
+  source of `CopyColumn`), and `ColumnName string` (bare name, for `OpDropColumn`, `OpDropNotNull` and the destination of `OpCopyColumn` — none needs a type, so it doesn't
   force callers to fabricate a fake `model.Field`).
 - **`ddl.Compiler`** — implemented by dialect adapters (`sqlt`, `postgres`). Renders a `Stmt` to engine
   SQL: `CompileDDL(s Stmt, m model.Model) (query string, args []any, err error)`. The DDL counterpart of
@@ -48,8 +48,8 @@ A `storage.Conn` implementation may optionally implement:
   model's field list against what's actually in the table. Without it, `Sync` falls back to a purely
   additive loop (best-effort `AddColumn` for every field, errors logged and skipped).
 - **`SchemaInspector`** — `Tables() ([]string, error)` and `Columns(table string) ([]ColumnInfo, error)`.
-  Broader introspection, consumed outside this package (e.g. an MCP `db_schema` tool); if the adapter
-  doesn't implement it, that consumer simply doesn't register.
+  Broader introspection, used by `Sync` to release `NOT NULL` and outside this package (e.g. an MCP `db_schema`
+  tool). Without it, `Sync` leaves `NOT NULL` as it is.
 
 ## The `Sync` algorithm
 
@@ -63,13 +63,17 @@ A `storage.Conn` implementation may optionally implement:
    distinguish a genuine rename from a plain add.
 5. For each schema field missing from `existingCols`: emit `OpRenameColumn` if its old name is present,
    else `OpAddColumn`.
-6. For each existing column no longer in the schema (and not the source of a rename): a **safe-drop**
+6. With `SchemaInspector`: emit `OpDropNotNull` for every `NOT NULL` column the model does not require (the field
+   lost `NotNull`, or the model lost the column). A primary key and an auto-increment column stay. Left in place,
+   the constraint rejects every insert that omits the column. SQLite needs 3.53 or later.
+7. For each existing column no longer in the schema (and not the source of a rename): a **safe-drop**
    check — `SELECT 1 FROM <table> WHERE <col> IS NOT NULL LIMIT 1` compiled and run through `conn`'s DML
    half. Only emits `OpDropColumn` if the column has no data; otherwise skips and logs (listed by `Leftovers`).
 
 `Sync` runs inside a transaction when `conn` implements `storage.TxExecutor`: it composes a `boundConn`
 that re-pairs the transaction-bound `Executor` with the original connection's `Compiler` (and, when
-present, its `TableIntrospector`/`SchemaInspector`) — compiling doesn't depend on being inside a
+present, `TableIntrospector`/`SchemaInspector`, taken from the transaction so it sees what `Sync` just changed,
+and from the connection only when the transaction cannot list columns) — compiling doesn't depend on being inside a
 transaction, only executing does. On any error the transaction rolls back; otherwise it commits. Without
 a `TxExecutor`, `Sync` runs the same reconciliation directly against `conn`, uncommitted.
 
@@ -105,7 +109,7 @@ Flow and branches: [diagrams/LEFTOVERS_FLOW.md](diagrams/LEFTOVERS_FLOW.md).
 
 `package conformance`, mirroring `storage/conformance`. A `Factory` supplies a fresh `ddl.DB` plus the
 underlying `storage.Conn` and a column-introspection closure; `Run(t, Factory)` exercises table
-creation, idempotency, `Sync`'s add-column path, table drop, `CopyColumn` (only empty rows) and `DropColumn` of a
+creation, idempotency, `Sync`'s add-column path, `NOT NULL` released and kept, table drop, `CopyColumn` (only empty rows) and `DropColumn` of a
 column with data, using `conformance.Widget` from
 `webtyp.com/storage/conformance` (not duplicated here). Only SQL backends (`sqlt`, `postgres`)
 run it — `indexdb`/`storage/mem` don't do DDL.

@@ -41,7 +41,8 @@
 | `CopyColumn` emits OpCopyColumn (source in `OldName`, destination in `ColumnName`) | [TestCopyColumn_EmitsCopyColumn](../tests/column_test.go) |
 | `CopyColumn` without a destination fails before any statement | [TestCopyColumn_WithoutMovedToFails](../tests/column_test.go) |
 
-Backends prove `CopyColumn` (only empty rows) and `DropColumn` (column with data) in `conformance.Run`.
+Backends prove `CopyColumn` (only empty rows), `DropColumn` (column with data) and `Sync` releasing or keeping
+`NOT NULL` in `conformance.Run`.
 
 ## Capture and backups
 | Rule it protects | Test |

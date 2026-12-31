@@ -9,7 +9,7 @@ schema work at runtime over [webtyp/storage](https://github.com/webtyp/storage);
 
 | Without `ddl` | With `ddl` |
 |---|---|
-| A migration file per change, written by hand | `Sync(&Model{})` creates the table, adds new columns, renames declared ones |
+| A migration file per change, written by hand | `Sync(&Model{})` creates the table, adds new columns, renames declared ones, drops `NOT NULL` from a field that became optional |
 | A field removed from a model either drops its data blindly or stays silently | `Sync` keeps a column with data; [`Leftovers`](docs/diagrams/LEFTOVERS_FLOW.md) lists it and `DropColumn` removes it when a person decides |
 
 ## Before You Start
